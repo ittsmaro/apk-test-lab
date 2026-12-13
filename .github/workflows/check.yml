@@ -1,0 +1,119 @@
+name: loora-apk-check
+
+# Isolated check of a third-party APK: download it, prove the fingerprint, then try to install
+# and open it on an emulator with ARM translation. Nothing here touches the user's accounts.
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      EXPECTED_SIZE: "148810981"
+      EXPECTED_SHA: "55dd7740748927045f06e2d3bf0e88fd7e11e5a04c2049a495b3670281c2eb37"
+      APK_URL: "https://9mod.com/download/speak-english-with-loora-ai-97847/1"
+      APK_REFERER: "https://9mod.com/speak-english-with-loora-ai.html"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDK packages
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Download the apk
+        run: |
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
+          set +e
+          curl -L --fail --retry 3 --retry-delay 5 -A "$UA" -e "$APK_REFERER" \
+            -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
+            -H "Accept-Language: en-US,en;q=0.9" \
+            -c /tmp/cookies.txt -b /tmp/cookies.txt \
+            -o /tmp/loora.apk "$APK_URL"
+          echo "curl exit: $?"
+          ls -la /tmp/loora.apk 2>/dev/null
+          file /tmp/loora.apk 2>/dev/null
+          head -c 300 /tmp/loora.apk 2>/dev/null | tr -c '[:print:]\n' '.' | head -5
+          exit 0
+
+      - name: Verify the fingerprint
+        run: |
+          set -e
+          if [ ! -s /tmp/loora.apk ]; then
+            echo "::error::the apk did not download"; exit 1
+          fi
+          SIZE=$(stat -c%s /tmp/loora.apk)
+          SHA=$(sha256sum /tmp/loora.apk | cut -d' ' -f1)
+          echo "size=$SIZE"
+          echo "sha256=$SHA"
+          if [ "$SIZE" != "$EXPECTED_SIZE" ] || [ "$SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::fingerprint mismatch, refusing to run this file"
+            exit 1
+          fi
+          echo "fingerprint matches"
+
+      - name: What is inside the package
+        run: |
+          AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
+          "$AAPT" dump badging /tmp/loora.apk | head -8 || true
+          echo "== native libraries"
+          unzip -l /tmp/loora.apk | grep -E "lib/[a-z0-9_-]+/" | awk -F'lib/' '{print $2}' | cut -d/ -f1 | sort | uniq -c || true
+          echo "== total entries"
+          unzip -l /tmp/loora.apk | tail -1 || true
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator with ARM translation - install and open
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -partition-size 4096
+          script: |
+            set -u
+            mkdir -p out
+            adb shell settings put global hide_error_dialogs 1
+            echo "== device"
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.build.version.sdk
+            adb shell getprop ro.product.cpu.abilist
+            echo "== arm translation"
+            adb shell ls /system/lib64/arm64 /system/lib/arm 2>&1 | head -10
+            adb shell getprop ro.dalvik.vm.native.bridge
+            echo "== install"
+            adb install -r -g /tmp/loora.apk 2>&1 | tee out/install.txt
+            echo "== packages"
+            adb shell pm list packages | grep -i loora || true
+            echo "== launch"
+            adb shell monkey -p com.loora.app -c android.intent.category.LAUNCHER 1 2>&1 | tail -3
+            sleep 20
+            adb exec-out screencap -p > out/01-launch.png
+            adb shell dumpsys activity activities | grep -m1 mResumedActivity || true
+            echo "== ui"
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+            adb exec-out cat /sdcard/ui.xml > out/ui-01-launch.xml 2>/dev/null || true
+            grep -o 'text="[^"]*"' out/ui-01-launch.xml | sort -u | head -40 || true
+            echo "== crash buffer"
+            adb logcat -d -b crash | tail -40 | tee out/crashes.txt
+            echo "== logcat markers"
+            adb logcat -d | grep -iE "loora|UnsatisfiedLink|FATAL|native bridge" | tail -40 | tee out/logcat-markers.txt
+            adb logcat -d > out/logcat.txt || true
+            ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loora-check
+          path: out
