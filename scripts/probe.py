@@ -60,9 +60,11 @@ def show_scripts(r):
     inline = [b.strip() for b in blocks if b.strip() and "src=" not in b[:80]]
     print("   %d inline script blocks" % len(inline))
     for b in inline[:12]:
-        snippet = re.sub(r"\s+", " ", b)[:400]
-        if any(k in snippet.lower() for k in ("download", "location", "apk", "settimeout", "href")):
-            print("     js:", snippet)
+        snippet = re.sub(r"\s+", " ", b)
+        if any(k in snippet.lower() for k in ("downloadindex", "filename", "apk")):
+            print("     js-full:", snippet[:4000])
+        elif any(k in snippet.lower() for k in ("download", "location", "settimeout")):
+            print("     js:", snippet[:400])
 
 
 def main():
