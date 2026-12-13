@@ -125,10 +125,15 @@ jobs:
             adb logcat -d > out/logcat.txt || true
             ls -la out
 
-      - uses: actions/upload-artifact@v4
+      # No artifact upload on purpose: this repository is public, so anything uploaded here is
+      # downloadable by anyone. The run prints what it found in the log instead; screenshots are
+      # collected only when someone explicitly asks for them.
+      - name: Summary
         if: always()
-        with:
-          name: apk-test-${{ inputs.name }}
-          path: |
-            out
-            badging.txt
+        run: |
+          echo "== fingerprint"
+          echo "sha256: ${{ steps.fp.outputs.sha }}"
+          echo "size: ${{ steps.fp.outputs.size }}"
+          echo "match: ${{ steps.fp.outputs.ok }}"
+          echo "== files kept on the runner only"
+          ls -la out 2>/dev/null || true
