@@ -29,6 +29,10 @@ on:
         description: "Package id to launch, blank to read it from the apk"
         required: false
         default: ""
+      probe_only:
+        description: "Only print the page structure and stop (for a site that hides the file)"
+        required: false
+        default: "false"
 
 permissions:
   contents: read
@@ -62,8 +66,12 @@ jobs:
           pip install --quiet requests playwright
           python -m playwright install --with-deps chromium
 
+      - name: Page structure
+        run: python scripts/probe.py
+
       - name: Fetch the file and check the fingerprint
         id: fp
+        if: inputs.probe_only != 'true'
         run: python scripts/grab.py
 
       - name: What is inside the package
