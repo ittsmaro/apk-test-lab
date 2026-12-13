@@ -41,6 +41,10 @@ on:
         description: "Emulator arch: x86_64, or x86 where the image carries ARM translation"
         required: false
         default: "x86_64"
+      walk_steps:
+        description: "How many onboarding taps to try, 0 to only open the app"
+        required: false
+        default: "0"
 
 permissions:
   contents: read
@@ -56,6 +60,7 @@ jobs:
       EXPECTED_SHA: ${{ inputs.expected_sha256 }}
       EXPECTED_SIZE: ${{ inputs.expected_size }}
       PACKAGE_ID: ${{ inputs.package_id }}
+      WALK_STEPS: ${{ inputs.walk_steps }}
     steps:
       - uses: actions/checkout@v4
 
@@ -141,6 +146,10 @@ jobs:
             sleep 20
             adb exec-out screencap -p > out/02-second.png
             adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee -a out/resumed.txt || true
+            echo "== walk"
+            [ "${WALK_STEPS:-0}" -gt 0 ] && python3 scripts/walk.py "$WALK_STEPS" 2>&1 | tee out/walk.txt || echo "walk skipped or stopped early" | tee -a out/walk.txt
+            adb exec-out screencap -p > out/99-after-walk.png
+            adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee -a out/resumed.txt || true
             adb logcat -d -b crash | tail -40 | tee out/crashes.txt
             adb logcat -d | grep -iE "UnsatisfiedLink|FATAL|libndk|native-bridge|$(cat out/pkg.txt)" | tail -40 | tee out/logcat-markers.txt
             adb logcat -d > out/logcat.txt || true
@@ -153,10 +162,10 @@ jobs:
       - name: Print the screenshots as text
         if: always()
         run: |
-          for f in out/01-launch.png out/02-second.png; do
+          for f in out/01-launch.png out/02-second.png out/walk-00.png out/walk-01.png out/walk-02.png out/walk-03.png out/walk-04.png out/walk-05.png out/walk-06.png out/walk-07.png out/walk-08.png out/99-after-walk.png; do
             [ -f "$f" ] || continue
             b="$(basename "$f" .png)"
-            ffmpeg -loglevel error -y -i "$f" -vf scale=480:-1 "out/$b.jpg" || cp "$f" "out/$b.jpg"
+            ffmpeg -loglevel error -y -i "$f" -vf scale=420:-1 "out/$b.jpg" || cp "$f" "out/$b.jpg"
             echo "b64-start $b $(wc -c < "out/$b.jpg")"
             base64 -w 700 "out/$b.jpg"
             echo "b64-end $b"
