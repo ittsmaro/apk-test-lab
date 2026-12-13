@@ -54,12 +54,25 @@ def show(r):
         print("     xhr:", m[:120])
 
 
+def show_scripts(r):
+    text = r.text or ""
+    blocks = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S | re.I)
+    inline = [b.strip() for b in blocks if b.strip() and "src=" not in b[:80]]
+    print("   %d inline script blocks" % len(inline))
+    for b in inline[:12]:
+        snippet = re.sub(r"\s+", " ", b)[:400]
+        if any(k in snippet.lower() for k in ("download", "location", "apk", "settimeout", "href")):
+            print("     js:", snippet)
+
+
 def main():
     url = os.environ["APK_URL"]
     referer = os.environ.get("APK_REFERER") or ""
     if referer:
         show(fetch(referer))
-    show(fetch(url, referer or None))
+    r = fetch(url, referer or None)
+    show(r)
+    show_scripts(r)
     return 0
 
 
