@@ -78,6 +78,65 @@ def try_direct():
     return False
 
 
+def try_ajax():
+    """WordPress download pages hand the real file URL to a short countdown script.
+
+    The page asks admin-ajax.php for a nonce, then for the download link. Doing the same two
+    calls is enough, and it does not depend on a browser at all.
+    """
+    s = requests.Session()
+    s.headers.update(HEADERS)
+    page = s.get(URL, timeout=120, allow_redirects=True)
+    text = page.text or ""
+    post = re.search(r"postId\s*=\s*(\d+)", text)
+    index = re.search(r"downloadIndex\s*=\s*(\d+)", text)
+    ajax = re.search(r"ajaxUrl\s*=\s*'([^']+)'", text)
+    if not (post and ajax):
+        print("[ajax] page does not expose the download script")
+        return False
+    base = re.search(r"https?://[^/]+", page.url)
+    ajax_url = ajax.group(1)
+    if ajax_url.startswith("/"):
+        ajax_url = (base.group(0) if base else "") + ajax_url
+    post_id = post.group(1)
+    file_index = max(0, int(index.group(1)) - 1) if index else 0
+    print("[ajax] post=%s index=%s endpoint=%s" % (post_id, file_index, ajax_url))
+    try:
+        n = s.post(ajax_url, data={"action": "app_get_nonce", "type": "download"},
+                   headers=dict(HEADERS, Referer=page.url), timeout=60).json()
+    except Exception as e:
+        print("[ajax] nonce call failed:", str(e)[:120])
+        return False
+    nonce = (n.get("data") or {}).get("nonce") if isinstance(n, dict) else None
+    if not nonce:
+        print("[ajax] no nonce in", str(n)[:160])
+        return False
+    try:
+        d = s.post(ajax_url,
+                   data={"action": "app_get_download", "post_id": post_id,
+                         "file_index": file_index, "app_download_nonce": nonce},
+                   headers=dict(HEADERS, Referer=page.url), timeout=60).json()
+    except Exception as e:
+        print("[ajax] download call failed:", str(e)[:120])
+        return False
+    url = ((d.get("data") or {}) if isinstance(d, dict) else {}).get("url")
+    print("[ajax] file url:", (url or "none")[:120])
+    if not url:
+        return False
+    r = s.get(url, timeout=300, headers=dict(HEADERS, Referer=page.url), allow_redirects=True, stream=True)
+    print("[ajax] file response %s %s" % (r.status_code, r.headers.get("content-type")))
+    chunks = []
+    total = 0
+    for chunk in r.iter_content(1024 * 256):
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > 400 * 1024 * 1024:
+            break
+    data = b"".join(chunks)
+    print("[ajax] downloaded %d bytes" % len(data))
+    return save(data) if is_apk_bytes(data) else False
+
+
 def try_browser():
     from playwright.sync_api import sync_playwright
     start = REFERER or URL
@@ -174,7 +233,7 @@ def finish(ok, note=""):
 
 
 def main():
-    got = try_direct() or try_browser()
+    got = try_direct() or try_ajax() or try_browser()
     if not got:
         print("could not obtain the apk")
         return finish(False, "download failed")
