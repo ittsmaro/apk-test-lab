@@ -1,9 +1,34 @@
-name: loora-apk-check
+name: apk-test
 
-# Isolated check of a third-party APK: download it, prove the fingerprint, then try to install
-# and open it on an emulator with ARM translation. Nothing here touches the user's accounts.
+# Reusable lab for a third-party APK: fetch it (browser if the site blocks plain requests), prove
+# its fingerprint, then install and open it on an emulator with ARM translation and record what
+# happens. Nothing here touches the user's accounts, and the APK itself is never uploaded.
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Short label for this app, used in file and artifact names"
+        required: true
+        default: "app"
+      apk_url:
+        description: "Download URL for the apk"
+        required: true
+      referer:
+        description: "Page to open in the browser, and the Referer header to send"
+        required: false
+        default: ""
+      expected_sha256:
+        description: "Expected SHA-256 of the file"
+        required: true
+      expected_size:
+        description: "Expected size in bytes, 0 to skip the size check"
+        required: false
+        default: "0"
+      package_id:
+        description: "Package id to launch, blank to read it from the apk"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -13,10 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      EXPECTED_SIZE: "148810981"
-      EXPECTED_SHA: "55dd7740748927045f06e2d3bf0e88fd7e11e5a04c2049a495b3670281c2eb37"
-      APK_URL: "https://9mod.com/download/speak-english-with-loora-ai-97847/1"
-      APK_REFERER: "https://9mod.com/speak-english-with-loora-ai.html"
+      APK_NAME: ${{ inputs.name }}
+      APK_URL: ${{ inputs.apk_url }}
+      APK_REFERER: ${{ inputs.referer }}
+      EXPECTED_SHA: ${{ inputs.expected_sha256 }}
+      EXPECTED_SIZE: ${{ inputs.expected_size }}
+      PACKAGE_ID: ${{ inputs.package_id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,54 +53,39 @@ jobs:
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
-      - name: Download the apk
-        run: |
-          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
-          set +e
-          curl -L --fail --retry 3 --retry-delay 5 -A "$UA" -e "$APK_REFERER" \
-            -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
-            -H "Accept-Language: en-US,en;q=0.9" \
-            -c /tmp/cookies.txt -b /tmp/cookies.txt \
-            -o /tmp/loora.apk "$APK_URL"
-          echo "curl exit: $?"
-          ls -la /tmp/loora.apk 2>/dev/null
-          file /tmp/loora.apk 2>/dev/null
-          head -c 300 /tmp/loora.apk 2>/dev/null | tr -c '[:print:]\n' '.' | head -5
-          exit 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-      - name: Verify the fingerprint
+      - name: Install the fetch tools
         run: |
-          set -e
-          if [ ! -s /tmp/loora.apk ]; then
-            echo "::error::the apk did not download"; exit 1
-          fi
-          SIZE=$(stat -c%s /tmp/loora.apk)
-          SHA=$(sha256sum /tmp/loora.apk | cut -d' ' -f1)
-          echo "size=$SIZE"
-          echo "sha256=$SHA"
-          if [ "$SIZE" != "$EXPECTED_SIZE" ] || [ "$SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::fingerprint mismatch, refusing to run this file"
-            exit 1
-          fi
-          echo "fingerprint matches"
+          pip install --quiet requests playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Fetch the file and check the fingerprint
+        id: fp
+        run: python scripts/grab.py
 
       - name: What is inside the package
+        if: steps.fp.outputs.ok == 'true'
         run: |
           AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
-          "$AAPT" dump badging /tmp/loora.apk | head -8 || true
+          "$AAPT" dump badging "${{ steps.fp.outputs.path }}" | head -8 | tee badging.txt
           echo "== native libraries"
-          unzip -l /tmp/loora.apk | grep -E "lib/[a-z0-9_-]+/" | awk -F'lib/' '{print $2}' | cut -d/ -f1 | sort | uniq -c || true
-          echo "== total entries"
-          unzip -l /tmp/loora.apk | tail -1 || true
+          unzip -l "${{ steps.fp.outputs.path }}" | grep -E "lib/[a-z0-9_-]+/" | awk -F'lib/' '{print $2}' | cut -d/ -f1 | sort | uniq -c || true
 
       - name: Enable KVM
+        if: steps.fp.outputs.ok == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Emulator with ARM translation - install and open
+        if: steps.fp.outputs.ok == 'true'
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK_PATH: ${{ steps.fp.outputs.path }}
         with:
           api-level: 33
           target: google_apis_playstore
@@ -84,36 +96,39 @@ jobs:
           script: |
             set -u
             mkdir -p out
+            AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
+            PKG="${PACKAGE_ID:-}"
+            if [ -z "$PKG" ]; then
+              PKG=$("$AAPT" dump badging "$APK_PATH" | head -1 | sed -E "s/.*name='([^']+)'.*/\1/")
+            fi
+            echo "package: $PKG" | tee out/package.txt
             adb shell settings put global hide_error_dialogs 1
-            echo "== device"
-            adb shell getprop ro.build.version.release
-            adb shell getprop ro.build.version.sdk
-            adb shell getprop ro.product.cpu.abilist
-            echo "== arm translation"
-            adb shell ls /system/lib64/arm64 /system/lib/arm 2>&1 | head -10
-            adb shell getprop ro.dalvik.vm.native.bridge
+            echo "== device" | tee out/device.txt
+            adb shell getprop ro.build.version.release | tee -a out/device.txt
+            adb shell getprop ro.build.version.sdk | tee -a out/device.txt
+            adb shell getprop ro.product.cpu.abilist | tee -a out/device.txt
+            adb shell getprop ro.dalvik.vm.native.bridge | tee -a out/device.txt
+            adb shell ls /system/lib64/arm64 2>&1 | head -5 | tee -a out/device.txt
             echo "== install"
-            adb install -r -g /tmp/loora.apk 2>&1 | tee out/install.txt
-            echo "== packages"
-            adb shell pm list packages | grep -i loora || true
+            adb install -r -g "$APK_PATH" 2>&1 | tee out/install.txt
+            adb shell pm list packages | grep -i "$PKG" | tee out/packages.txt || true
             echo "== launch"
-            adb shell monkey -p com.loora.app -c android.intent.category.LAUNCHER 1 2>&1 | tail -3
-            sleep 20
+            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 2>&1 | tail -3 | tee out/launch.txt
+            sleep 25
             adb exec-out screencap -p > out/01-launch.png
-            adb shell dumpsys activity activities | grep -m1 mResumedActivity || true
-            echo "== ui"
+            adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee out/resumed.txt || true
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-            adb exec-out cat /sdcard/ui.xml > out/ui-01-launch.xml 2>/dev/null || true
-            grep -o 'text="[^"]*"' out/ui-01-launch.xml | sort -u | head -40 || true
-            echo "== crash buffer"
+            adb exec-out cat /sdcard/ui.xml > out/ui-01.xml 2>/dev/null || true
+            grep -o 'text="[^"]*"' out/ui-01.xml | sort -u | head -40 || true
             adb logcat -d -b crash | tail -40 | tee out/crashes.txt
-            echo "== logcat markers"
-            adb logcat -d | grep -iE "loora|UnsatisfiedLink|FATAL|native bridge" | tail -40 | tee out/logcat-markers.txt
+            adb logcat -d | grep -iE "UnsatisfiedLink|FATAL|native bridge|libndk|$PKG" | tail -40 | tee out/logcat-markers.txt
             adb logcat -d > out/logcat.txt || true
             ls -la out
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: loora-check
-          path: out
+          name: apk-test-${{ inputs.name }}
+          path: |
+            out
+            badging.txt
