@@ -148,6 +148,20 @@ jobs:
             ls -la out
             wc -c out/ui-01.xml out/01-launch.png out/02-second.png
 
+      # Screenshots never leave the runner as artifacts, because this repository is public. They are
+      # printed as downscaled text instead, so the log holds the picture and nothing is downloadable.
+      - name: Print the screenshots as text
+        if: always()
+        run: |
+          for f in out/01-launch.png out/02-second.png; do
+            [ -f "$f" ] || continue
+            b="$(basename "$f" .png)"
+            ffmpeg -loglevel error -y -i "$f" -vf scale=480:-1 "out/$b.jpg" || cp "$f" "out/$b.jpg"
+            echo "b64-start $b $(wc -c < "out/$b.jpg")"
+            base64 -w 700 "out/$b.jpg"
+            echo "b64-end $b"
+          done
+
       # No artifact upload on purpose: this repository is public, so anything uploaded here is
       # downloadable by anyone. The run prints what it found in the log instead; screenshots are
       # collected only when someone explicitly asks for them.
