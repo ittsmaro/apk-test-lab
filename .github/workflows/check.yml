@@ -115,9 +115,8 @@ jobs:
             set -u
             mkdir -p out
             AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
-            PKG="${PACKAGE_ID:-}"
-            [ -n "$PKG" ] || PKG=$("$AAPT" dump badging "$APK_PATH" | head -1 | sed -E "s/.*name='([^']+)'.*/\1/")
-            echo "package: $PKG" | tee out/package.txt
+            [ -n "${PACKAGE_ID:-}" ] && echo "${PACKAGE_ID}" > out/pkg.txt || "$AAPT" dump badging "$APK_PATH" | head -1 | sed -E "s/.*name='([^']+)'.*/\1/" > out/pkg.txt
+            echo "package: $(cat out/pkg.txt)" | tee out/package.txt
             adb shell settings put global hide_error_dialogs 1
             echo "== device" | tee out/device.txt
             adb shell getprop ro.build.version.release | tee -a out/device.txt
@@ -125,26 +124,29 @@ jobs:
             adb shell getprop ro.product.cpu.abilist | tee -a out/device.txt
             adb shell getprop ro.dalvik.vm.native.bridge | tee -a out/device.txt
             adb shell getprop ro.enable.native.bridge.exec | tee -a out/device.txt
-            adb shell ls /system/lib64/arm64 2>&1 | head -5 | tee -a out/device.txt
             adb shell ls /system/lib/arm 2>&1 | head -5 | tee -a out/device.txt
             echo "== install"
             adb install -r -g "$APK_PATH" 2>&1 | tee out/install.txt
-            adb shell pm list packages | grep -i "$PKG" | tee out/packages.txt || true
+            adb shell pm list packages | grep -i "$(cat out/pkg.txt)" | tee out/packages.txt || true
             echo "== launch"
-            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 2>&1 | tail -3 | tee out/launch.txt
-            sleep 30
+            adb shell monkey -p "$(cat out/pkg.txt)" -c android.intent.category.LAUNCHER 1 2>&1 | tail -3 | tee out/launch.txt
+            sleep 40
             adb exec-out screencap -p > out/01-launch.png
             adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee out/resumed.txt || true
+            adb shell pidof "$(cat out/pkg.txt)" | tee out/pid.txt || true
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
             adb exec-out cat /sdcard/ui.xml > out/ui-01.xml 2>/dev/null || true
-            grep -o 'text="[^"]*"' out/ui-01.xml | sort -u | head -40 || true
+            grep -o 'text="[^"]*"' out/ui-01.xml | sort -u | head -40 | tee out/ui-01-text.txt || true
+            echo "== second look after another 20s"
+            sleep 20
+            adb exec-out screencap -p > out/02-second.png
+            adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee -a out/resumed.txt || true
             adb logcat -d -b crash | tail -40 | tee out/crashes.txt
-            adb logcat -d | grep -iE "UnsatisfiedLink|FATAL|native bridge|libndk|libhoudini|$PKG" | tail -40 | tee out/logcat-markers.txt
+            adb logcat -d | grep -iE "UnsatisfiedLink|FATAL|libndk|native-bridge|$(cat out/pkg.txt)" | tail -40 | tee out/logcat-markers.txt
             adb logcat -d > out/logcat.txt || true
             echo "== files"
             ls -la out
-            echo "== ui dump size"
-            wc -c out/ui-01.xml out/01-launch.png
+            wc -c out/ui-01.xml out/01-launch.png out/02-second.png
 
       # No artifact upload on purpose: this repository is public, so anything uploaded here is
       # downloadable by anyone. The run prints what it found in the log instead; screenshots are
