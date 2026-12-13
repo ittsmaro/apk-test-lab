@@ -46,10 +46,12 @@ def show(r):
         print("     ", h[:140])
     for m in re.findall(r'(?:data-[a-z-]+|onclick)="([^"]{0,120})"', text)[:10]:
         print("     attr:", m[:120])
-    for m in dict.fromkeys(re.findall(r'["\'](/[a-z0-9/_-]*?(?:dl|download|file|get)[a-z0-9/_-]*)["\']', text, re.I)):
+    for m in list(dict.fromkeys(re.findall(r'["\'](/[a-z0-9/_-]*?(?:dl|download|file|get)[a-z0-9/_-]*)["\']', text, re.I)))[:15]:
         print("     path:", m[:120])
-    for m in dict.fromkeys(re.findall(r'https?://[a-z0-9.-]+/[^\s"\'<>]{0,80}', text))[:10]:
+    for m in list(dict.fromkeys(re.findall(r'https?://[a-z0-9.-]+/[^\s"\'<>]{0,80}', text)))[:10]:
         print("     host:", m[:120])
+    for m in list(dict.fromkeys(re.findall(r'(?:ajax|fetch|\$\.get|\$\.post)\(\s*["\']([^"\']+)', text)))[:10]:
+        print("     xhr:", m[:120])
 
 
 def main():
