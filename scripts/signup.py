@@ -300,6 +300,8 @@ def main():
                     continue
                 if lab == header or lab.lower() == "continue":
                     continue
+                if lab.endswith("?") or len(lab) > 28:
+                    continue
                 if any(bad in lab.lower() for bad in AVOID):
                     continue
                 option = n
@@ -418,6 +420,21 @@ def main():
             got = tap_by(["continue", "next", "sign up", "create account"], ns)
             log("    tap: %s" % got)
             time.sleep(4); shot("signup-%02d" % step); continue
+
+        # answer the age question as an adult: the under 12 branch asks for parental consent
+        if "how old are you" in joined:
+            got = tap_field(["16", "25"], ns)
+            if got:
+                log("    selected: %s" % got)
+                time.sleep(2)
+                size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+                m = re.search(r"(\d+)x(\d+)", size)
+                if m:
+                    run(["shell", "input", "tap", str(int(m.group(1)) // 2), str(int(int(m.group(2)) * 0.92))])
+                    log("    tap: continue at bottom")
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
 
         # the English variety question is a plain two option choice
         if "which english" in joined:
