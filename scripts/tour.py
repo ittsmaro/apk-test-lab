@@ -169,11 +169,34 @@ def scripted():
             log("unknown step %r" % step)
 
 
+def resumed():
+    out = run(["shell", "dumpsys", "activity", "activities"]).stdout.decode("utf-8", "replace")
+    for line in out.splitlines():
+        if "mResumedActivity" in line:
+            return line.strip()
+    return ""
+
+
+def launch():
+    """Wake the screen and put the app in front, retrying: a cold start can lose the first intent."""
+    run(["shell", "input", "keyevent", "82"])
+    run(["shell", "wm", "dismiss-keyguard"])
+    for _ in range(4):
+        run(["shell", "am", "start", "-W", "-n", "%s/.MainActivity" % PKG], timeout=180)
+        time.sleep(8)
+        r = resumed()
+        log("resumed: %s" % r)
+        if PKG in r:
+            return True
+    return False
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     log("== launch")
-    run(["shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"], timeout=120)
-    time.sleep(12)
+    if not launch():
+        log("STOP: the app never came to the front")
+    time.sleep(3)
     if MODE == "scripted":
         scripted()
     else:
