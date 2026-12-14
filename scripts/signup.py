@@ -293,12 +293,17 @@ def main():
             # the screen did not move: pick the first answer it offers, then press the wide
             # button at the bottom of the screen
             option = None
+            header = label(ns[0]) if ns else ""
             for n in ns:
                 lab = label(n)
-                if lab and len(lab) < 40 and lab.lower() != "continue" \
-                        and not any(bad in lab.lower() for bad in AVOID):
-                    option = n
-                    break
+                if not lab or len(lab) >= 40:
+                    continue
+                if lab.endswith(" ") or lab == header or lab.lower() == "continue":
+                    continue
+                if any(bad in lab.lower() for bad in AVOID):
+                    continue
+                option = n
+                break
             if option:
                 tap(option)
                 log("    selected option: %s" % label(option))
