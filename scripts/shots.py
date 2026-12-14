@@ -20,7 +20,7 @@ def shot_names():
     first = [n for n in names if n in ("01-launch", "02-second", "99-after-walk")]
     rest = [n for n in names if n not in first]
     return first + rest[-26:]
-WIDTH = 420
+WIDTH = 560
 WRAP = 96
 
 
