@@ -9,9 +9,12 @@ import re
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/jd"
-HIT = re.compile(r"PremiumForFree|PremiumForFree\b|\bisPremium\b|hasEntitlement|isSubscribed|isSubscriptionActive|SubscriptionState\.", re.I)
-GATE = re.compile(r"(isPremium|hasEntitlement|isSubscribed|SubscriptionState|entitlement)", re.I)
-TRUE = re.compile(r"^\s*return true;\s*$")
+SKIP = ("presentation/SubscriptionState.java",)
+PATTERNS = [
+    ("forced premium state", re.compile(r"PremiumForFree")),
+    ("premium check", re.compile(r"\b(isPremium|hasEntitlement|isSubscribed|isSubscriptionActive)\b\s*\(")),
+    ("entitlement id", re.compile(r"entitlement", re.I)),
+]
 
 
 def files():
@@ -21,10 +24,10 @@ def files():
                 yield os.path.join(d, f)
 
 
-def method_around(lines, idx, back=80, fwd=90):
+def method_around(lines, idx, back=60, fwd=70):
     start = idx
     for i in range(idx, max(-1, idx - back), -1):
-        if re.match(r"^ {4}\S.*\(.*\)\s*\{?\s*$", lines[i]) or re.match(r"^ {4}(public|private|protected|static|final|synchronized)", lines[i]):
+        if re.match(r"^ {4}\S.*\(.*\)\s*\{?\s*$", lines[i]):
             start = i
             break
     depth = 0
@@ -37,49 +40,44 @@ def method_around(lines, idx, back=80, fwd=90):
     return start, end
 
 
-def short(path):
-    return path.replace(ROOT.rstrip("/") + "/", "")
+def short(p):
+    return p.replace(ROOT.rstrip("/") + "/", "")
 
 
 def main():
     if not os.path.isdir(ROOT):
         print("no decompiled tree at", ROOT)
         return 1
-    hits = []
-    unconditional = []
-    for p in files():
-        try:
-            text = open(p, encoding="utf-8", errors="replace").read()
-        except OSError:
-            continue
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            if HIT.search(line):
-                hits.append((p, i, line.strip()))
-            if TRUE.match(line) and GATE.search(os.path.basename(p)):
-                unconditional.append((p, i, line.strip()))
-    print("== files scanned:", sum(1 for _ in files()))
-    print("== lines mentioning a subscription state:", len(hits))
-    seen = set()
-    shown = 0
-    for p, i, line in hits:
-        key = (p, i // 20)
-        if key in seen:
-            continue
-        seen.add(key)
-        lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
-        s, e = method_around(lines, i)
+    for title, pat in PATTERNS:
+        found = []
+        for p in files():
+            if any(s in p for s in SKIP):
+                continue
+            try:
+                lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
+            except OSError:
+                continue
+            for i, line in enumerate(lines):
+                if pat.search(line) and "JADX ERROR" not in line:
+                    found.append((p, i))
         print("")
-        print("---- %s:%d" % (short(p), i + 1))
-        for n in range(s, min(e, s + 30)):
-            print("    %s" % lines[n])
-        shown += 1
-        if shown >= 8:
-            break
-    print("")
-    print("== unconditional 'return true;' inside a subscription or entitlement class:", len(unconditional))
-    for p, i, line in unconditional[:10]:
-        print("---- %s:%d  %s" % (short(p), i + 1, line))
+        print("=== %s: %d places" % (title, len(found)))
+        shown = set()
+        n = 0
+        for p, i in found:
+            key = (p, i // 25)
+            if key in shown:
+                continue
+            shown.add(key)
+            lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
+            s, e = method_around(lines, i)
+            print("")
+            print("---- %s:%d" % (short(p), i + 1))
+            for k in range(s, min(e, s + 26)):
+                print("    %s" % lines[k])
+            n += 1
+            if n >= 5:
+                break
     return 0
 
 
