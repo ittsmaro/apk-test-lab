@@ -8,7 +8,7 @@ import os
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/sm"
-NEEDLE = "SubscriptionState$PremiumForFree"
+NEEDLE = sys.argv[2] if len(sys.argv) > 2 else "SubscriptionState$PremiumForFree"
 MAX_METHODS = 3
 
 
