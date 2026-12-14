@@ -256,8 +256,19 @@ def main():
         if money:
             log("    MONEY-MARKERS: %s" % " | ".join(money))
         if not ns:
-            log("    (no ui nodes)")
-            break
+            # A spinner or a transition dumps nothing; give the app time before giving up.
+            waited = 0
+            while not ns and waited < 6:
+                time.sleep(5)
+                waited += 1
+                ns = nodes(screen_xml())
+            if not ns:
+                log("    (no ui nodes after waiting)")
+                break
+            texts = [label(n) for n in ns if label(n)]
+            log("    (screen came back after %ds)" % (waited * 5))
+            for t in texts:
+                log("    text: %s" % t)
         key = "|".join(texts)
         if key in seen:
             log("    (same screen as before)")
