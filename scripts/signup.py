@@ -391,21 +391,21 @@ def main():
             log("    tap: %s" % got)
             time.sleep(4); shot("signup-%02d" % step); continue
 
-        # the avatar screen needs a picture picked before continue does anything
+        # the avatar screen needs one of the pictures picked before continue does anything
         if "choose your avatar" in joined:
-            picked = None
-            for n in ns:
-                if n["clickable"] and not label(n) and n["cy"] < 1900:
-                    tap(n)
-                    picked = (n["cx"], n["cy"])
-                    break
-            log("    avatar tap: %s" % (picked,))
-            time.sleep(3)
-            got = tap_by(["continue"], nodes(screen_xml()))
-            log("    tap: %s" % got)
-            time.sleep(4)
-            shot("signup-%02d" % step)
-            continue
+            size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+            m = re.search(r"(\d+)x(\d+)", size)
+            if m:
+                w, h = int(m.group(1)), int(m.group(2))
+                x, y = int(w * 0.19), int(h * 0.48)
+                run(["shell", "input", "tap", str(x), str(y)])
+                log("    avatar tap at %d,%d of %dx%d" % (x, y, w, h))
+                time.sleep(3)
+                got = tap_by(["continue"], nodes(screen_xml()))
+                log("    tap: %s" % got)
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
 
         # the app asks for a name in English before it lets the flow continue
         if "enter your name" in joined and not STATE.get("name_entered"):
