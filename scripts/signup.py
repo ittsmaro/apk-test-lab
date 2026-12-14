@@ -285,9 +285,32 @@ def main():
             for t in texts:
                 log("    text: %s" % t)
         key = "|".join(texts)
-        if key in seen:
+        repeated = key in seen
+        if repeated:
             log("    (same screen as before)")
         seen.add(key)
+        if repeated:
+            # the screen did not move: pick the first answer it offers, then press the wide
+            # button at the bottom of the screen
+            option = None
+            for n in ns:
+                lab = label(n)
+                if lab and len(lab) < 40 and lab.lower() != "continue" \
+                        and not any(bad in lab.lower() for bad in AVOID):
+                    option = n
+                    break
+            if option:
+                tap(option)
+                log("    selected option: %s" % label(option))
+                time.sleep(2)
+                size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+                m = re.search(r"(\d+)x(\d+)", size)
+                if m:
+                    run(["shell", "input", "tap", str(int(m.group(1)) // 2), str(int(int(m.group(2)) * 0.92))])
+                    log("    tap: continue at bottom")
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
 
         joined = " ".join(texts).lower()
 
