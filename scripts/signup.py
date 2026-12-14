@@ -1,0 +1,309 @@
+"""Make a throwaway account in the app, using a temporary mailbox, and record every screen.
+
+The mailbox is a free disposable service (mail.tm, then 1secmail as a fallback). Nothing here
+belongs to anyone real: the address is generated in this run, and the app is the only thing that
+ever sees it. Every screen's text is printed, so prices and paywall wording come from the app.
+"""
+import json
+import random
+import re
+import string
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+
+ADB = "adb"
+MAX_STEPS = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+OUT = "out"
+STATE = {"email": None, "password": None, "mailtm_token": None, "mailtm_id": None,
+         "service": None, "code_sent": 0, "code_entered": 0, "email_entered": 0,
+         "pw_entered": 0, "opened_link": 0}
+
+MONEY = re.compile(r"(\$|usd|egp|eur|gbp)\s?\d|/\s?(mo|month|yr|year|week)|per (month|year|week)|"
+                   r"free trial|\d+\s?day trial|restore|subscribe|subscription|premium|unlock|"
+                   r"billed|save \d+%|unlimited", re.I)
+
+FORWARD = ["continue", "next", "sign up", "create account", "submit", "verify", "confirm",
+           "let's go", "lets go", "get started", "start", "done", "finish", "allow",
+           "while using the app", "ok", "got it", "skip", "maybe later", "not now"]
+
+AVOID = ["already have an account", "log in", "login", "sign in", "privacy policy",
+         "terms of service", "forgot", "restore", "subscribe", "purchase", "buy"]
+
+
+def log(*a):
+    print(*a)
+    sys.stdout.flush()
+
+
+def run(args, timeout=180):
+    return subprocess.run([ADB] + args, capture_output=True, timeout=timeout)
+
+
+def http(url, data=None, token=None, method=None, timeout=40):
+    body = json.dumps(data).encode() if data is not None else None
+    req = urllib.request.Request(url, data=body, method=method or ("POST" if body else "GET"))
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            return r.status, (json.loads(raw) if raw.strip().startswith(("{", "[")) else raw)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")[:400]
+    except Exception as e:
+        return 0, str(e)[:200]
+
+
+def mailtm_account():
+    code, doms = http("https://api.mail.tm/domains")
+    if code not in (200, 201) or not isinstance(doms, dict) or not doms.get("hydra:member"):
+        log("[mail] mail.tm domains failed: %s %s" % (code, str(doms)[:200]))
+        return None
+    domain = doms["hydra:member"][0]["domain"]
+    pw = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(16))
+    addr = "loora%s@%s" % ("".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(8)), domain)
+    code, acc = http("https://api.mail.tm/accounts", {"address": addr, "password": pw})
+    log("[mail] mail.tm account %s -> %s %s" % (addr, code, str(acc)[:160]))
+    if code not in (200, 201):
+        return None
+    code, tok = http("https://api.mail.tm/token", {"address": addr, "password": pw})
+    if code not in (200, 201) or not isinstance(tok, dict):
+        log("[mail] mail.tm token failed: %s %s" % (code, str(tok)[:160]))
+        return None
+    STATE.update(email=addr, password=pw, mailtm_token=tok.get("token"), service="mail.tm")
+    log("[mail] mailbox ready on mail.tm")
+    return addr
+
+
+def onesecondmail_account():
+    hosts = ["1secmail.com", "1secmail.org", "1secmail.net"]
+    user = "loora" + "".join(random.choice(string.ascii_lowercase) for _ in range(8))
+    code, txt = http("https://www.1secmail.com/api/v1/?action=getDomainList")
+    domains = txt if isinstance(txt, list) else hosts
+    for dom in (domains or hosts)[:3]:
+        addr = "%s@%s" % (user, dom)
+        code, msgs = http("https://www.1secmail.com/api/v1/?action=getMessages&login=%s&domain=%s" % (user, dom))
+        if code == 200:
+            STATE.update(email=addr, password="Passw0rd" + "".join(random.choice(string.digits) for _ in range(6)),
+                         service="1secmail", mailtm_id=dom)
+            log("[mail] mailbox ready on 1secmail: %s" % addr)
+            return addr
+        log("[mail] 1secmail %s failed: %s %s" % (dom, code, str(msgs)[:120]))
+    return None
+
+
+def mailbox():
+    return mailtm_account() or onesecondmail_account()
+
+
+def messages():
+    """Return a list of (subject, body, links) from whichever mailbox is in use."""
+    out = []
+    if STATE["service"] == "mail.tm" and STATE["mailtm_token"]:
+        code, data = http("https://api.mail.tm/messages", token=STATE["mailtm_token"])
+        if code == 200 and isinstance(data, dict):
+            for m in data.get("hydra:member", [])[:5]:
+                code2, full = http("https://api.mail.tm/messages/" + m["id"], token=STATE["mailtm_token"])
+                if code2 == 200 and isinstance(full, dict):
+                    body = full.get("text") or full.get("html") or ""
+                    out.append((full.get("subject") or "", body, re.findall(r"https?://[^\s\"'<>)]+", body)))
+    elif STATE["service"] == "1secmail":
+        user, dom = STATE["email"].split("@")
+        code, data = http("https://www.1secmail.com/api/v1/?action=getMessages&login=%s&domain=%s" % (user, dom))
+        if code == 200 and isinstance(data, list):
+            for m in data[:5]:
+                code2, full = http("https://www.1secmail.com/api/v1/?action=readMessage&login=%s&domain=%s&id=%s" % (user, dom, m["id"]))
+                if code2 == 200 and isinstance(full, dict):
+                    body = full.get("textBody") or full.get("body") or ""
+                    out.append((full.get("subject") or "", body, re.findall(r"https?://[^\s\"'<>)]+", body)))
+    return out
+
+
+def find_code(msgs):
+    for subj, body, links in msgs:
+        for pat in (r"\b(\d{6})\b", r"\b(\d{5})\b", r"\b(\d{4})\b"):
+            m = re.search(pat, body) or re.search(pat, subj)
+            if m:
+                return m.group(1)
+    return None
+
+
+def screen_xml():
+    run(["shell", "uiautomator", "dump", "/sdcard/ui.xml"], timeout=120)
+    return run(["exec-out", "cat", "/sdcard/ui.xml"], timeout=120).stdout.decode("utf-8", "replace")
+
+
+def nodes(xml):
+    text = xml.strip()
+    start = text.find("<hierarchy")
+    if start < 0:
+        return []
+    text = text[start:]
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        end = text.rfind("</node>")
+        if end <= 0:
+            return []
+        try:
+            root = ET.fromstring(text[: end + len("</node>")] + "</hierarchy>")
+        except ET.ParseError:
+            return []
+    out = []
+    for n in root.iter("node"):
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
+        if not m:
+            continue
+        x1, y1, x2, y2 = (int(v) for v in m.groups())
+        out.append({"text": (n.get("text") or "").strip(), "desc": (n.get("content-desc") or "").strip(),
+                    "cls": n.get("class") or "", "clickable": n.get("clickable") == "true",
+                    "focusable": n.get("focusable") == "true", "hint": (n.get("hint") or ""),
+                    "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2})
+    return out
+
+
+def label(n):
+    return (n["text"] or n["desc"] or "").strip()
+
+
+def shot(name):
+    data = run(["exec-out", "screencap", "-p"], timeout=180).stdout
+    if len(data) > 1000:
+        open("%s/%s.png" % (OUT, name), "wb").write(data)
+
+
+def tap(n):
+    run(["shell", "input", "tap", str(n["cx"]), str(n["cy"])])
+
+
+def type_text(value):
+    run(["shell", "input", "text", value])
+
+
+def tap_by(words, ns):
+    for w in words:
+        for n in ns:
+            lab = label(n).lower()
+            if w in lab and not any(bad in lab for bad in AVOID):
+                tap(n)
+                return label(n)
+    return None
+
+
+def fields(ns):
+    return [n for n in ns if n["cls"].endswith("EditText") or n["focusable"] and n["cls"].endswith(("EditText", "View")) and (n["hint"] or "")]
+
+
+def main():
+    if not mailbox():
+        log("STOP: no disposable mailbox available")
+        return
+    log("email: %s" % STATE["email"])
+    shot("signup-00")
+    seen = set()
+    for step in range(1, MAX_STEPS + 1):
+        ns = nodes(screen_xml())
+        texts = [label(n) for n in ns if label(n)]
+        log("--- screen %d" % step)
+        for t in texts:
+            log("    text: %s" % t)
+        money = [t for t in texts if MONEY.search(t)]
+        if money:
+            log("    MONEY-MARKERS: %s" % " | ".join(money))
+        if not ns:
+            log("    (no ui nodes)")
+            break
+        key = "|".join(texts)
+        if key in seen:
+            log("    (same screen as before)")
+        seen.add(key)
+
+        # a verification field first, then the mailbox
+        edit = fields(ns)
+        code = None
+        if edit and ("code" in " ".join((n["hint"] + " " + n["text"]).lower() for n in edit)
+                     or "verif" in " ".join(texts).lower()):
+            if not STATE["code_sent"]:
+                log("    waiting for the mail to arrive")
+                for _ in range(12):
+                    time.sleep(5)
+                    code = find_code(messages())
+                    if code:
+                        break
+                STATE["code_sent"] = 1
+            if code:
+                tap(edit[0]); time.sleep(1); type_text(code); time.sleep(1)
+                STATE["code_entered"] = 1
+                log("    typed the code from the mailbox")
+                got = tap_by(["verify", "confirm", "continue", "submit"], ns)
+                log("    tap: %s" % got)
+                time.sleep(4); shot("signup-%02d" % step); continue
+            log("    no code in the mailbox yet")
+
+        if "continue with email" in " ".join(texts).lower() and not STATE["email_entered"]:
+            got = tap_by(["continue with email"], ns)
+            log("    tap: %s" % got)
+            time.sleep(4); shot("signup-%02d" % step); continue
+
+        if edit and STATE["email"] and not STATE["email_entered"]:
+            for n in edit:
+                hint = (n["hint"] + " " + n["text"]).lower()
+                if any(k in hint for k in ("email", "mail", "e-mail")):
+                    tap(n); time.sleep(1); type_text(STATE["email"]); time.sleep(1)
+                    STATE["email_entered"] = 1
+                    log("    typed the email")
+            got = tap_by(["continue", "next", "sign up", "create account"], ns)
+            log("    tap: %s" % got)
+            time.sleep(4); shot("signup-%02d" % step); continue
+
+        if edit and STATE["email_entered"] and not STATE["pw_entered"]:
+            for n in edit:
+                hint = (n["hint"] + " " + n["text"]).lower()
+                if any(k in hint for k in ("password", "passcode")):
+                    tap(n); time.sleep(1); type_text(STATE["password"]); time.sleep(1)
+                    STATE["pw_entered"] = 1
+                    log("    typed the password")
+            got = tap_by(["continue", "next", "sign up", "create account"], ns)
+            log("    tap: %s" % got)
+            time.sleep(4); shot("signup-%02d" % step); continue
+
+        if edit and not STATE["email_entered"]:
+            tap(edit[0]); time.sleep(1); type_text(STATE["email"]); time.sleep(1)
+            STATE["email_entered"] = 1
+            log("    typed the email into the first field")
+            got = tap_by(["continue", "next", "sign up", "create account"], ns)
+            log("    tap: %s" % got)
+            time.sleep(4); shot("signup-%02d" % step); continue
+
+        got = tap_by(FORWARD, ns)
+        if got is None:
+            # a link in the mailbox may finish the verification
+            msgs = messages()
+            links = [u for _, _, ls in msgs for u in ls]
+            if links and not STATE["opened_link"]:
+                STATE["opened_link"] = 1
+                log("    opening the link from the mail: %s" % links[0][:90])
+                run(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", links[0]])
+                time.sleep(6)
+                run(["shell", "am", "start", "-n", "com.loora.app/.MainActivityDefault"])
+                time.sleep(5)
+                shot("signup-%02d" % step)
+                continue
+            log("    STOP: nothing to tap on this screen")
+            break
+        log("    tap: %s" % got)
+        time.sleep(4)
+        shot("signup-%02d" % step)
+    log("--- final screen")
+    for t in [label(n) for n in nodes(screen_xml()) if label(n)]:
+        log("    text: %s" % t)
+    log("--- signup done")
+
+
+main()

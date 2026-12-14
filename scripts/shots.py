@@ -14,10 +14,9 @@ try:
 except ImportError:
     Image = None
 
-FILES = [
-    "01-launch", "02-second", "walk-00", "walk-01", "walk-02", "walk-03",
-    "walk-04", "walk-05", "walk-06", "walk-07", "walk-08", "99-after-walk",
-]
+def shot_names():
+    names = sorted(n[:-4] for n in os.listdir("out") if n.endswith(".png"))
+    return names[:18]
 WIDTH = 420
 WRAP = 96
 
@@ -33,7 +32,7 @@ def shrink(src, dst):
 
 
 def main():
-    for name in FILES:
+    for name in shot_names():
         src = os.path.join("out", name + ".png")
         if not os.path.exists(src):
             continue

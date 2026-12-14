@@ -45,6 +45,10 @@ on:
         description: "How many onboarding taps to try, 0 to only open the app"
         required: false
         default: "0"
+      signup:
+        description: "Make a throwaway account with a disposable mailbox instead of only tapping"
+        required: false
+        default: "false"
 
 permissions:
   contents: read
@@ -61,6 +65,7 @@ jobs:
       EXPECTED_SIZE: ${{ inputs.expected_size }}
       PACKAGE_ID: ${{ inputs.package_id }}
       WALK_STEPS: ${{ inputs.walk_steps }}
+      SIGNUP: ${{ inputs.signup }}
     steps:
       - uses: actions/checkout@v4
 
@@ -147,7 +152,7 @@ jobs:
             adb exec-out screencap -p > out/02-second.png
             adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee -a out/resumed.txt || true
             echo "== walk"
-            [ "${WALK_STEPS:-0}" -gt 0 ] && python3 scripts/walk.py "$WALK_STEPS" 2>&1 | tee out/walk.txt || echo "walk skipped or stopped early" | tee -a out/walk.txt
+            if [ "${SIGNUP:-false}" = "true" ]; then python3 scripts/signup.py "${WALK_STEPS:-30}" 2>&1 | tee out/walk.txt; elif [ "${WALK_STEPS:-0}" -gt 0 ]; then python3 scripts/walk.py "$WALK_STEPS" 2>&1 | tee out/walk.txt; else echo "walk skipped" | tee out/walk.txt; fi
             adb exec-out screencap -p > out/99-after-walk.png
             adb shell dumpsys activity activities | grep -m1 mResumedActivity | tee -a out/resumed.txt || true
             adb logcat -d -b crash | tail -40 | tee out/crashes.txt
