@@ -1,0 +1,92 @@
+name: apk-retry
+
+# Second opinion on the same package: check the dex with Android's own tool, then try an older
+# decompiler on it. The file is never installed or run here, and nothing is uploaded anywhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Short label for this app, used for the file name"
+        required: true
+        default: "app"
+      apk_url:
+        description: "Download URL for the apk"
+        required: true
+      referer:
+        description: "Page to open in the browser, and the Referer header to send"
+        required: false
+        default: ""
+      expected_sha256:
+        description: "Expected SHA-256 of the file"
+        required: true
+      expected_size:
+        description: "Expected size in bytes, 0 to skip the size check"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the fetch tools
+        run: |
+          pip install --quiet requests playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Fetch the file and check the fingerprint
+        id: fp
+        env:
+          APK_NAME: ${{ inputs.name }}
+          APK_URL: ${{ inputs.apk_url }}
+          APK_REFERER: ${{ inputs.referer }}
+          EXPECTED_SHA: ${{ inputs.expected_sha256 }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+        run: python scripts/grab.py
+
+      - name: Does Android's own tool read the dex
+        if: steps.fp.outputs.ok == 'true'
+        env:
+          APK_PATH: ${{ steps.fp.outputs.path }}
+        run: |
+          set -u
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          DD="$SDK/build-tools/34.0.0/dexdump"
+          mkdir -p /tmp/x && cd /tmp/x && unzip -o -q "$APK_PATH" 'classes*.dex'
+          ls -la *.dex
+          for f in classes*.dex; do
+            echo "== $f"
+            "$DD" -f "$f" > /tmp/$f.txt 2>/tmp/$f.err; echo "dexdump exit $?"
+            head -12 /tmp/$f.txt
+            echo "-- errors:"; head -5 /tmp/$f.err
+            echo "-- class count:"; "$DD" "$f" 2>/dev/null | grep -c 'Class descriptor'
+          done
+
+      - name: An older decompiler on the same file
+        if: steps.fp.outputs.ok == 'true'
+        env:
+          APK_PATH: ${{ steps.fp.outputs.path }}
+        run: |
+          set -u
+          curl -sSL -o /tmp/jadx147.zip https://github.com/skylot/jadx/releases/download/v1.4.7/jadx-1.4.7.zip
+          unzip -q -o /tmp/jadx147.zip -d /tmp/jadx147
+          chmod +x /tmp/jadx147/bin/jadx
+          JAVA_OPTS="-Xmx5g" /tmp/jadx147/bin/jadx -d /tmp/jd147 --no-res --no-debug-info --threads-count 4 "$APK_PATH" > /tmp/jadx147.log 2>&1 || true
+          find /tmp/jd147 -name '*.java' | wc -l
+          grep -c "Can't load method" /tmp/jadx147.log || true
+
+      - name: Where premium is decided, second opinion
+        if: steps.fp.outputs.ok == 'true'
+        run: python scripts/premium.py /tmp/jd147
