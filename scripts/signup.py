@@ -5,6 +5,7 @@ belongs to anyone real: the address is generated in this run, and the app is the
 ever sees it. Every screen's text is printed, so prices and paywall wording come from the app.
 """
 import json
+import os
 import random
 import re
 import string
@@ -239,6 +240,59 @@ def fields(ns):
     return [n for n in ns if n["cls"].endswith("EditText") or n["focusable"] and n["cls"].endswith(("EditText", "View")) and (n["hint"] or "")]
 
 
+def dump_screen(title):
+    ns = nodes(screen_xml())
+    texts = [label(n) for n in ns if label(n)]
+    log("--- %s" % title)
+    for t in texts:
+        log("    text: %s" % t)
+    money = [t for t in texts if MONEY.search(t)]
+    if money:
+        log("    MONEY-MARKERS: %s" % " | ".join(money))
+    return ns, texts
+
+
+PAID_WORDS = ["start lesson", "start a lesson", "lesson", "practice", "speak", "talk", "chat",
+              "role-play", "roleplay", "try", "learn", "explore", "start", "continue"]
+
+
+def paid_probe(rounds=4):
+    """Open something the app would charge for, and record what it does: opens, or asks for money.
+
+    Reading only: nothing here finishes a purchase or starts a subscription.
+    """
+    log("=== paid feature probe")
+    ns, texts = dump_screen("app after onboarding")
+    shot("paid-00-home")
+    tried = set()
+    for i in range(1, rounds + 1):
+        target = None
+        for n in ns:
+            lab = label(n)
+            low = lab.lower()
+            if not lab or len(lab) > 40 or low in tried:
+                continue
+            if any(bad in low for bad in AVOID):
+                continue
+            if any(w in low for w in PAID_WORDS):
+                target = n
+                break
+        if not target:
+            log("    no lesson-like control on this screen")
+            break
+        lab = label(target)
+        tried.add(lab.lower())
+        tap(target)
+        log("    tapped: %s" % lab)
+        time.sleep(7)
+        ns, texts = dump_screen("after tapping %s" % lab)
+        shot("paid-%02d-%s" % (i, re.sub(r"[^a-z0-9]+", "-", lab.lower()).strip("-")[:18]))
+        if any(MONEY.search(t) for t in texts):
+            log("    PAYWALL-MARKERS FOUND after: %s" % lab)
+            break
+    log("=== paid probe done")
+
+
 def main():
     if not mailbox():
         log("STOP: no disposable mailbox available")
@@ -284,6 +338,26 @@ def main():
             log("    (screen came back after %ds)" % (waited * 5))
             for t in texts:
                 log("    text: %s" % t)
+        joined = " ".join(texts).lower()
+
+        # the daily reminder screen only moves on "Maybe later"; the wide bottom button sets a reminder
+        if "practice reminder" in joined or ("set reminder" in joined and "maybe later" in joined):
+            got = tap_by(["maybe later", "not now", "skip"], ns)
+            log("    tap: %s" % got)
+            time.sleep(5)
+            after = " ".join(label(n) for n in nodes(screen_xml())).lower()
+            if "maybe later" in after:
+                log("    (reminder screen did not move; pressing back)")
+                run(["shell", "input", "keyevent", "4"])
+                time.sleep(4)
+                after = " ".join(label(n) for n in nodes(screen_xml())).lower()
+            if "maybe later" in after:
+                log("    (still on the reminder; reopening the app)")
+                run(["shell", "am", "start", "-n", "com.loora.app/.MainActivityDefault"])
+                time.sleep(10)
+            shot("signup-%02d" % step)
+            continue
+
         key = "|".join(texts)
         repeated = key in seen
         if repeated:
@@ -306,6 +380,12 @@ def main():
                     continue
                 option = n
                 break
+            dismissed = tap_by(["maybe later", "not now", "skip", "got it", "ok"], ns)
+            if dismissed:
+                log("    dismissed with: %s" % dismissed)
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
             if option:
                 tap(option)
                 log("    selected option: %s" % label(option))
@@ -576,6 +656,8 @@ def main():
     for t in [label(n) for n in nodes(screen_xml()) if label(n)]:
         log("    text: %s" % t)
     log("--- signup done")
+    if os.environ.get("PAID_PROBE", "true") == "true":
+        paid_probe()
 
 
 main()

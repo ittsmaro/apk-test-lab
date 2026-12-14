@@ -15,8 +15,11 @@ except ImportError:
     Image = None
 
 def shot_names():
+    """Keep the landmarks plus the newest screens: the end of the walk is what matters."""
     names = sorted(n[:-4] for n in os.listdir("out") if n.endswith(".png"))
-    return names[:18]
+    first = [n for n in names if n in ("01-launch", "02-second", "99-after-walk")]
+    rest = [n for n in names if n not in first]
+    return first + rest[-26:]
 WIDTH = 420
 WRAP = 96
 
