@@ -432,7 +432,8 @@ def main():
                     continue
                 if any(bad in lab.lower() for bad in AVOID):
                     continue
-                tap(n)
+                # the tile is the circle above its label, so tap there rather than on the text
+                run(["shell", "input", "tap", str(n["cx"]), str(max(0, n["cy"] - 160))])
                 picked.append(lab)
                 time.sleep(1)
                 if len(picked) == 3:
