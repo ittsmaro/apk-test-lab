@@ -391,6 +391,32 @@ def main():
             log("    tap: %s" % got)
             time.sleep(4); shot("signup-%02d" % step); continue
 
+        # the native language question comes right after the account is created
+        if "what's your" in joined or "native language" in joined or ("language" in joined and "|" in joined):
+            got = tap_field(["search languages"], ns)
+            if got:
+                time.sleep(1)
+                type_text("Arabic")
+                time.sleep(3)
+                pick = tap_field(["arabic"], nodes(screen_xml()))
+                log("    searched Arabic, picked: %s" % pick)
+                if pick:
+                    time.sleep(4)
+                    shot("signup-%02d" % step)
+                    continue
+            got = tap_field(["arabic"], ns)
+            if not got:
+                for n in ns:
+                    if "|" in label(n):
+                        tap(n)
+                        got = label(n)
+                        break
+            if got:
+                log("    tap: %s" % got)
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
+
         got = tap_by(FORWARD, ns)
         if got is None:
             # a link in the mailbox may finish the verification
@@ -403,6 +429,15 @@ def main():
                 time.sleep(6)
                 run(["shell", "am", "start", "-n", "com.loora.app/.MainActivityDefault"])
                 time.sleep(5)
+                shot("signup-%02d" % step)
+                continue
+            options = [n for n in ns
+                       if label(n) and len(label(n)) < 60
+                       and not any(bad in label(n).lower() for bad in AVOID)]
+            if options and any(w in joined for w in ("what", "which", "choose", "select", "pick", "goal", "level", "why")):
+                tap(options[0])
+                log("    tapped option: %s" % label(options[0]))
+                time.sleep(4)
                 shot("signup-%02d" % step)
                 continue
             log("    STOP: nothing to tap on this screen")
