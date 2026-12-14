@@ -148,6 +148,11 @@ def scripted():
             else:
                 log("tapword -> no single word on screen")
             time.sleep(3)
+        elif kind == "tapxy":
+            x, _, y = arg.partition(",")
+            run(["shell", "input", "tap", x.strip(), y.strip()])
+            log("tapxy %s" % arg)
+            time.sleep(3)
         elif kind == "back":
             back()
             log("back")
