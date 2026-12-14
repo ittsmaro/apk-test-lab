@@ -224,6 +224,17 @@ def tap_by(words, ns):
     return None
 
 
+def tap_field(words, ns):
+    """Tap a text field by its placeholder. Placeholders can hold words the button filter avoids."""
+    for w in words:
+        for n in ns:
+            lab = label(n).lower()
+            if w in lab:
+                tap(n)
+                return label(n)
+    return None
+
+
 def fields(ns):
     return [n for n in ns if n["cls"].endswith("EditText") or n["focusable"] and n["cls"].endswith(("EditText", "View")) and (n["hint"] or "")]
 
@@ -251,6 +262,51 @@ def main():
         if key in seen:
             log("    (same screen as before)")
         seen.add(key)
+
+        joined = " ".join(texts).lower()
+
+        # Compose text fields carry their placeholder as a label, not as an EditText hint.
+        if ("sign up" in joined or "create your account" in joined) and not STATE["email_entered"]:
+            got = tap_field(["enter your email address", "email address"], ns)
+            if got:
+                time.sleep(1)
+                type_text(STATE["email"])
+                STATE["email_entered"] = 1
+                log("    typed the email into: %s" % got)
+                time.sleep(1)
+                got2 = tap_field(["create your password", "your password"], ns)
+                if got2:
+                    time.sleep(1)
+                    type_text(STATE["password"])
+                    STATE["pw_entered"] = 1
+                    log("    typed the password into: %s" % got2)
+                time.sleep(1)
+                shot("signup-%02d" % step)
+                continue
+
+        if ("verif" in joined or "enter the code" in joined or "confirmation code" in joined) and not STATE["code_entered"]:
+            log("    waiting for the mail to arrive")
+            code = None
+            for _ in range(12):
+                time.sleep(5)
+                code = find_code(messages())
+                if code:
+                    break
+            if code:
+                got = tap_field(["code", "digit"], ns)
+                if got:
+                    time.sleep(1)
+                    type_text(code)
+                    STATE["code_entered"] = 1
+                    log("    typed the code from the mailbox into: %s" % got)
+                    time.sleep(1)
+                    got2 = tap_by(["verify", "confirm", "continue", "submit"], ns)
+                    log("    tap: %s" % got2)
+                    time.sleep(4)
+                    shot("signup-%02d" % step)
+                    continue
+            else:
+                log("    no code in the mailbox yet")
 
         # a verification field first, then the mailbox
         edit = fields(ns)
