@@ -401,8 +401,9 @@ def main():
                 run(["shell", "input", "tap", str(x), str(y)])
                 log("    avatar tap at %d,%d of %dx%d" % (x, y, w, h))
                 time.sleep(3)
-                got = tap_by(["continue"], nodes(screen_xml()))
-                log("    tap: %s" % got)
+                # the continue button on this screen is the wide one at the bottom
+                run(["shell", "input", "tap", str(w // 2), str(int(h * 0.92))])
+                log("    tap: continue at bottom")
                 time.sleep(4)
                 shot("signup-%02d" % step)
                 continue
