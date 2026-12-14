@@ -391,6 +391,21 @@ def main():
             log("    tap: %s" % got)
             time.sleep(4); shot("signup-%02d" % step); continue
 
+        # the app asks for a name in English before it lets the flow continue
+        if "enter your name" in joined and not STATE.get("name_entered"):
+            got = tap_field(["enter your name", "name"], ns)
+            if got:
+                time.sleep(1)
+                type_text("TestUser")
+                STATE["name_entered"] = 1
+                log("    typed the name into: %s" % got)
+                time.sleep(1)
+                got2 = tap_by(["continue"], ns)
+                log("    tap: %s" % got2)
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
+
         # the native language question comes right after the account is created
         if "what's your" in joined or "native language" in joined or ("language" in joined and "|" in joined):
             got = tap_field(["search languages"], ns)
