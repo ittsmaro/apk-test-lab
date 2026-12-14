@@ -60,33 +60,49 @@ def http(url, data=None, token=None, method=None, timeout=40):
         return 0, str(e)[:200]
 
 
-def mailtm_account():
-    code, doms = http("https://api.mail.tm/domains")
-    if code not in (200, 201) or not isinstance(doms, dict) or not doms.get("hydra:member"):
-        log("[mail] mail.tm domains failed: %s %s" % (code, str(doms)[:200]))
+def hydra(payload):
+    """mail.tm and mail.gw answer either a list or a hydra page; accept both."""
+    if isinstance(payload, dict):
+        return payload.get("hydra:member") or []
+    return payload if isinstance(payload, list) else []
+
+
+def temp_mail(api, label):
+    code, doms = http(api + "/domains")
+    items = hydra(doms)
+    log("[mail] %s domains -> %s %s" % (label, code, str(doms)[:160]))
+    if not items:
         return None
-    domain = doms["hydra:member"][0]["domain"]
+    domain = items[0]["domain"]
     pw = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(16))
     addr = "loora%s@%s" % ("".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(8)), domain)
-    code, acc = http("https://api.mail.tm/accounts", {"address": addr, "password": pw})
-    log("[mail] mail.tm account %s -> %s %s" % (addr, code, str(acc)[:160]))
+    code, acc = http(api + "/accounts", {"address": addr, "password": pw})
+    log("[mail] %s account %s -> %s %s" % (label, addr, code, str(acc)[:120]))
     if code not in (200, 201):
         return None
-    code, tok = http("https://api.mail.tm/token", {"address": addr, "password": pw})
-    if code not in (200, 201) or not isinstance(tok, dict):
-        log("[mail] mail.tm token failed: %s %s" % (code, str(tok)[:160]))
+    code, tok = http(api + "/token", {"address": addr, "password": pw})
+    if code not in (200, 201) or not isinstance(tok, dict) or not tok.get("token"):
+        log("[mail] %s token failed: %s %s" % (label, code, str(tok)[:120]))
         return None
-    STATE.update(email=addr, password=pw, mailtm_token=tok.get("token"), service="mail.tm")
-    log("[mail] mailbox ready on mail.tm")
+    STATE.update(email=addr, password=pw, mailtm_token=tok["token"], service=api)
+    log("[mail] mailbox ready on %s: %s" % (label, addr))
     return addr
 
 
+def guerrillamail():
+    code, data = http("https://api.guerrillamail.com/ajax.php?f=get_email_address&lang=en")
+    if code != 200 or not isinstance(data, dict):
+        log("[mail] guerrillamail failed: %s %s" % (code, str(data)[:160]))
+        return None
+    STATE.update(email=data.get("email_addr"), password="Passw0rd" + "".join(random.choice(string.digits) for _ in range(6)),
+                 service="guerrilla", mailtm_id=data.get("sid_token"))
+    log("[mail] mailbox ready on guerrillamail: %s" % data.get("email_addr"))
+    return STATE["email"]
+
+
 def onesecondmail_account():
-    hosts = ["1secmail.com", "1secmail.org", "1secmail.net"]
     user = "loora" + "".join(random.choice(string.ascii_lowercase) for _ in range(8))
-    code, txt = http("https://www.1secmail.com/api/v1/?action=getDomainList")
-    domains = txt if isinstance(txt, list) else hosts
-    for dom in (domains or hosts)[:3]:
+    for dom in ["1secmail.com", "1secmail.org", "1secmail.net"]:
         addr = "%s@%s" % (user, dom)
         code, msgs = http("https://www.1secmail.com/api/v1/?action=getMessages&login=%s&domain=%s" % (user, dom))
         if code == 200:
@@ -99,20 +115,32 @@ def onesecondmail_account():
 
 
 def mailbox():
-    return mailtm_account() or onesecondmail_account()
+    return (temp_mail("https://api.mail.tm", "mail.tm")
+            or temp_mail("https://api.mail.gw", "mail.gw")
+            or guerrillamail()
+            or onesecondmail_account())
 
 
 def messages():
     """Return a list of (subject, body, links) from whichever mailbox is in use."""
     out = []
-    if STATE["service"] == "mail.tm" and STATE["mailtm_token"]:
-        code, data = http("https://api.mail.tm/messages", token=STATE["mailtm_token"])
-        if code == 200 and isinstance(data, dict):
-            for m in data.get("hydra:member", [])[:5]:
-                code2, full = http("https://api.mail.tm/messages/" + m["id"], token=STATE["mailtm_token"])
+    if STATE["service"] in ("https://api.mail.tm", "https://api.mail.gw") and STATE["mailtm_token"]:
+        api = STATE["service"]
+        code, data = http(api + "/messages", token=STATE["mailtm_token"])
+        if code == 200:
+            for m in hydra(data)[:5]:
+                code2, full = http(api + "/messages/" + m["id"], token=STATE["mailtm_token"])
                 if code2 == 200 and isinstance(full, dict):
                     body = full.get("text") or full.get("html") or ""
                     out.append((full.get("subject") or "", body, re.findall(r"https?://[^\s\"'<>)]+", body)))
+    elif STATE["service"] == "guerrilla":
+        code, data = http("https://api.guerrillamail.com/ajax.php?f=get_email_list&offset=0&sid_token=%s" % STATE["mailtm_id"])
+        if code == 200 and isinstance(data, dict):
+            for m in (data.get("list") or [])[:5]:
+                code2, full = http("https://api.guerrillamail.com/ajax.php?f=fetch_email&email_id=%s&sid_token=%s" % (m.get("mail_id"), STATE["mailtm_id"]))
+                if code2 == 200 and isinstance(full, dict):
+                    body = full.get("mail_body") or ""
+                    out.append((full.get("mail_subject") or "", body, re.findall(r"https?://[^\s\"'<>)]+", body)))
     elif STATE["service"] == "1secmail":
         user, dom = STATE["email"].split("@")
         code, data = http("https://www.1secmail.com/api/v1/?action=getMessages&login=%s&domain=%s" % (user, dom))
