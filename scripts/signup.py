@@ -310,14 +310,14 @@ def main():
                 tap(option)
                 log("    selected option: %s" % label(option))
                 time.sleep(2)
-                size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
-                m = re.search(r"(\d+)x(\d+)", size)
-                if m:
-                    run(["shell", "input", "tap", str(int(m.group(1)) // 2), str(int(int(m.group(2)) * 0.92))])
-                    log("    tap: continue at bottom")
-                time.sleep(4)
-                shot("signup-%02d" % step)
-                continue
+            size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+            m = re.search(r"(\d+)x(\d+)", size)
+            if m:
+                run(["shell", "input", "tap", str(int(m.group(1)) // 2), str(int(int(m.group(2)) * 0.92))])
+                log("    tap: continue at bottom")
+            time.sleep(4)
+            shot("signup-%02d" % step)
+            continue
 
         joined = " ".join(texts).lower()
 
