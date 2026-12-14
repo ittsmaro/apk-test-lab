@@ -134,6 +134,20 @@ def scripted():
             else:
                 log("tap %r -> not on screen" % arg)
             time.sleep(3)
+        elif kind == "tapword":
+            ns = nodes(screen_xml())
+            hit = None
+            for n in ns:
+                lab = label(n)
+                if re.fullmatch(r"[A-Za-z][A-Za-z'-]{2,}", lab or ""):
+                    hit = n
+                    break
+            if hit:
+                tap(hit)
+                log("tapword -> %r" % label(hit))
+            else:
+                log("tapword -> no single word on screen")
+            time.sleep(3)
         elif kind == "back":
             back()
             log("back")
