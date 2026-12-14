@@ -510,6 +510,14 @@ def main():
                 shot("signup-%02d" % step)
                 continue
 
+        # picking a non English native language offers to switch the app's own language
+        if "keep english" in joined:
+            got = tap_field(["keep english"], ns)
+            log("    tap: %s" % got)
+            time.sleep(3)
+            shot("signup-%02d" % step)
+            continue
+
         # the native language question comes right after the account is created
         if "what's your" in joined or "native language" in joined or ("language" in joined and "|" in joined):
             got = tap_field(["search languages"], ns)
