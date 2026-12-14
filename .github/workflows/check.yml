@@ -41,6 +41,10 @@ on:
         description: "Emulator arch: x86_64, or x86 where the image carries ARM translation"
         required: false
         default: "x86_64"
+      target:
+        description: "Emulator target: google_apis, or google_apis_playstore for the Play image with real media codecs"
+        required: false
+        default: "google_apis"
       walk_steps:
         description: "How many onboarding taps to try, 0 to only open the app"
         required: false
@@ -116,7 +120,7 @@ jobs:
           APK_PATH: ${{ steps.fp.outputs.path }}
         with:
           api-level: ${{ inputs.api_level }}
-          target: google_apis
+          target: ${{ inputs.target }}
           arch: ${{ inputs.arch }}
           profile: pixel_5
           disable-animations: true

@@ -1,0 +1,61 @@
+name: apk-inspect
+
+# Read a third-party package without running it: which billing system it carries and what paywall
+# wording it ships. The file is never executed here and is never uploaded anywhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Short label for this app, used for the file name"
+        required: true
+        default: "app"
+      apk_url:
+        description: "Download URL for the apk"
+        required: true
+      referer:
+        description: "Page to open in the browser, and the Referer header to send"
+        required: false
+        default: ""
+      expected_sha256:
+        description: "Expected SHA-256 of the file"
+        required: true
+      expected_size:
+        description: "Expected size in bytes, 0 to skip the size check"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the fetch tools
+        run: |
+          pip install --quiet requests playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Fetch the file and check the fingerprint
+        id: fp
+        env:
+          APK_NAME: ${{ inputs.name }}
+          APK_URL: ${{ inputs.apk_url }}
+          APK_REFERER: ${{ inputs.referer }}
+          EXPECTED_SHA: ${{ inputs.expected_sha256 }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+        run: python scripts/grab.py
+
+      - name: What the package carries for payments
+        if: steps.fp.outputs.ok == 'true'
+        env:
+          APK_PATH: ${{ steps.fp.outputs.path }}
+        run: python scripts/strings.py
