@@ -256,8 +256,9 @@ def dump_screen(title):
     return ns, texts
 
 
-PAID_WORDS = ["start practice", "practice", "start lesson", "lesson", "start speaking",
-              "speak", "talk", "chat", "role-play", "roleplay", "continue", "start"]
+PAID_WORDS = ["roleplay", "role-play", "role play", "conversation", "chat with loora",
+              "speak with loora", "start chatting", "chat", "speak", "talk",
+              "practice", "lesson", "start"]
 
 
 def first_match(ns, words, tried):
