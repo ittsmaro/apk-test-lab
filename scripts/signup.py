@@ -293,12 +293,12 @@ def main():
             # the screen did not move: pick the first answer it offers, then press the wide
             # button at the bottom of the screen
             option = None
-            header = label(ns[0]) if ns else ""
+            header = texts[0] if texts else ""
             for n in ns:
                 lab = label(n)
                 if not lab or len(lab) >= 40:
                     continue
-                if lab.endswith(" ") or lab == header or lab.lower() == "continue":
+                if lab == header or lab.lower() == "continue":
                     continue
                 if any(bad in lab.lower() for bad in AVOID):
                     continue
@@ -418,6 +418,21 @@ def main():
             got = tap_by(["continue", "next", "sign up", "create account"], ns)
             log("    tap: %s" % got)
             time.sleep(4); shot("signup-%02d" % step); continue
+
+        # the English variety question is a plain two option choice
+        if "which english" in joined:
+            got = tap_field(["american english", "british english"], ns)
+            if got:
+                log("    selected: %s" % got)
+                time.sleep(2)
+                size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+                m = re.search(r"(\d+)x(\d+)", size)
+                if m:
+                    run(["shell", "input", "tap", str(int(m.group(1)) // 2), str(int(int(m.group(2)) * 0.92))])
+                    log("    tap: continue at bottom")
+                time.sleep(4)
+                shot("signup-%02d" % step)
+                continue
 
         # the avatar screen needs one of the pictures picked before continue does anything
         if "choose your avatar" in joined:
