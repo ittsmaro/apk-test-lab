@@ -23,9 +23,9 @@ STATE = {"email": None, "password": None, "mailtm_token": None, "mailtm_id": Non
          "service": None, "code_sent": 0, "code_entered": 0, "email_entered": 0,
          "pw_entered": 0, "opened_link": 0}
 
-MONEY = re.compile(r"(\$|usd|egp|eur|gbp)\s?\d|/\s?(mo|month|yr|year|week)|per (month|year|week)|"
-                   r"free trial|\d+\s?day trial|restore|subscribe|subscription|premium|unlock|"
-                   r"billed|save \d+%|unlimited", re.I)
+MONEY = re.compile(r"(\$|usd|egp|eur|gbp|aed|sar)\s?\d|\d+\s?(egp|usd|eur|gbp|aed|sar)|/\s?(mo|month|yr|year|week)|"
+                   r"per (month|year|week)|free trial|trial|\d+\s?day trial|restore|subscribe|subscription|"
+                   r"premium|unlock|billed|save \d+%|unlimited", re.I)
 
 FORWARD = ["continue", "next", "sign up", "create account", "submit", "verify", "confirm",
            "let's go", "lets go", "get started", "start", "done", "finish", "allow",
@@ -249,14 +249,35 @@ def dump_screen(title):
     money = [t for t in texts if MONEY.search(t)]
     if money:
         log("    MONEY-MARKERS: %s" % " | ".join(money))
+    numbered = [t for t in texts
+                if re.search(r"\d", t) and re.search(r"(\$|month|year|week|day|trial|free|price|plan|%|mo\b)", t, re.I)]
+    if numbered:
+        log("    NUMBERED: %s" % " | ".join(numbered))
     return ns, texts
 
 
-PAID_WORDS = ["start lesson", "start a lesson", "lesson", "practice", "speak", "talk", "chat",
-              "role-play", "roleplay", "try", "learn", "explore", "start", "continue"]
+PAID_WORDS = ["start practice", "practice", "start lesson", "lesson", "start speaking",
+              "speak", "talk", "chat", "role-play", "roleplay", "continue", "start"]
 
 
-def paid_probe(rounds=4):
+def first_match(ns, words, tried):
+    """Prefer a real button over a caption that happens to carry the same word."""
+    for want_clickable in (True, False):
+        for n in ns:
+            lab = label(n)
+            low = lab.lower()
+            if not lab or len(lab) > 40 or low in tried:
+                continue
+            if want_clickable and not n["clickable"]:
+                continue
+            if any(bad in low for bad in AVOID):
+                continue
+            if any(w in low for w in words):
+                return n
+    return None
+
+
+def paid_probe(rounds=2):
     """Open something the app would charge for, and record what it does: opens, or asks for money.
 
     Reading only: nothing here finishes a purchase or starts a subscription.
@@ -266,17 +287,7 @@ def paid_probe(rounds=4):
     shot("paid-00-home")
     tried = set()
     for i in range(1, rounds + 1):
-        target = None
-        for n in ns:
-            lab = label(n)
-            low = lab.lower()
-            if not lab or len(lab) > 40 or low in tried:
-                continue
-            if any(bad in low for bad in AVOID):
-                continue
-            if any(w in low for w in PAID_WORDS):
-                target = n
-                break
+        target = first_match(ns, PAID_WORDS, tried)
         if not target:
             log("    no lesson-like control on this screen")
             break
@@ -284,7 +295,7 @@ def paid_probe(rounds=4):
         tried.add(lab.lower())
         tap(target)
         log("    tapped: %s" % lab)
-        time.sleep(7)
+        time.sleep(8)
         ns, texts = dump_screen("after tapping %s" % lab)
         shot("paid-%02d-%s" % (i, re.sub(r"[^a-z0-9]+", "-", lab.lower()).strip("-")[:18]))
         if any(MONEY.search(t) for t in texts):
@@ -358,6 +369,44 @@ def main():
             shot("signup-%02d" % step)
             continue
 
+        # a testimonial video gate: Continue does not answer until the clip is played
+        if "millions of learners" in joined or "got it covered" in joined:
+            size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+            m = re.search(r"(\d+)x(\d+)", size)
+            w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
+            if not STATE.get("video_played"):
+                STATE["video_played"] = 1
+                run(["shell", "input", "tap", str(w // 2), str(int(h * 0.42))])
+                log("    tapped the video play button; waiting 25s")
+                time.sleep(25)
+            got = tap_by(["continue"], ns)
+            log("    tap: %s" % got)
+            time.sleep(6)
+            after = " ".join(label(n) for n in nodes(screen_xml())).lower()
+            if "millions of learners" in after:
+                log("    (still there; pressing system back)")
+                run(["shell", "input", "keyevent", "4"])
+                time.sleep(4)
+                after = " ".join(label(n) for n in nodes(screen_xml())).lower()
+            if "millions of learners" in after:
+                log("    (still there; swiping up, then the bottom button)")
+                run(["shell", "input", "swipe", str(w // 2), str(int(h * 0.8)), str(w // 2), str(int(h * 0.35)), "300"])
+                time.sleep(3)
+                run(["shell", "input", "tap", str(w // 2), str(int(h * 0.93))])
+                time.sleep(6)
+                after = " ".join(label(n) for n in nodes(screen_xml())).lower()
+            if "millions of learners" in after:
+                log("    (still there; force stopping and reopening the app)")
+                run(["shell", "am", "force-stop", "com.loora.app"])
+                time.sleep(3)
+                run(["shell", "am", "start", "-n", "com.loora.app/.MainActivityDefault"])
+                time.sleep(18)
+                shot("signup-%02d" % step)
+                log("    reopened the app; leaving the walk for the paid probe")
+                break
+            shot("signup-%02d" % step)
+            continue
+
         key = "|".join(texts)
         repeated = key in seen
         if repeated:
@@ -380,7 +429,7 @@ def main():
                     continue
                 option = n
                 break
-            dismissed = tap_by(["maybe later", "not now", "skip", "got it", "ok"], ns)
+            dismissed = tap_by(["maybe later", "not now", "skip"], ns)
             if dismissed:
                 log("    dismissed with: %s" % dismissed)
                 time.sleep(4)
