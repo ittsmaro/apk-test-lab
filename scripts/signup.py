@@ -421,6 +421,32 @@ def main():
             log("    tap: %s" % got)
             time.sleep(4); shot("signup-%02d" % step); continue
 
+        # the topics screen wants at least three picks before continue does anything
+        if "choose 3" in joined:
+            picked = []
+            for n in ns:
+                lab = label(n)
+                if not lab or len(lab) > 24 or lab.lower() == "continue":
+                    continue
+                if lab == texts[0] or lab.endswith("?"):
+                    continue
+                if any(bad in lab.lower() for bad in AVOID):
+                    continue
+                tap(n)
+                picked.append(lab)
+                time.sleep(1)
+                if len(picked) == 3:
+                    break
+            log("    picked topics: %s" % ", ".join(picked))
+            size = run(["shell", "wm", "size"]).stdout.decode("utf-8", "replace")
+            m = re.search(r"(\d+)x(\d+)", size)
+            if m:
+                run(["shell", "input", "tap", str(int(m.group(1)) // 2), str(int(int(m.group(2)) * 0.92))])
+                log("    tap: continue at bottom")
+            time.sleep(4)
+            shot("signup-%02d" % step)
+            continue
+
         # answer the age question as an adult: the under 12 branch asks for parental consent
         if "how old are you" in joined:
             got = tap_field(["16", "25"], ns)
