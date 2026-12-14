@@ -1,0 +1,89 @@
+name: apk-roleplay-gate
+
+# Print the code that runs when a roleplay item is opened, to see what it checks first.
+# The file is never installed or run here, and nothing is uploaded anywhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Short label for this app, used for the file name"
+        required: true
+        default: "app"
+      apk_url:
+        description: "Download URL for the apk"
+        required: true
+      referer:
+        description: "Page to open in the browser, and the Referer header to send"
+        required: false
+        default: ""
+      expected_sha256:
+        description: "Expected SHA-256 of the file"
+        required: true
+      expected_size:
+        description: "Expected size in bytes, 0 to skip the size check"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the fetch tools
+        run: |
+          pip install --quiet requests playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Fetch the file and check the fingerprint
+        id: fp
+        env:
+          APK_NAME: ${{ inputs.name }}
+          APK_URL: ${{ inputs.apk_url }}
+          APK_REFERER: ${{ inputs.referer }}
+          EXPECTED_SHA: ${{ inputs.expected_sha256 }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+        run: python scripts/grab.py
+
+      - name: Get the decompiler
+        if: steps.fp.outputs.ok == 'true'
+        run: |
+          curl -sSL -o /tmp/jadx.zip https://github.com/skylot/jadx/releases/download/v1.5.0/jadx-1.5.0.zip
+          unzip -q -o /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+
+      - name: Decompile
+        if: steps.fp.outputs.ok == 'true'
+        env:
+          APK_PATH: ${{ steps.fp.outputs.path }}
+        run: |
+          set -u
+          JAVA_OPTS="-Xmx5g" /tmp/jadx/bin/jadx -d /tmp/jd --no-res --no-debug-info --threads-count 4 "$APK_PATH" > /tmp/jadx.log 2>&1 || true
+
+      - name: The roleplay click handlers
+        if: steps.fp.outputs.ok == 'true'
+        run: |
+          for f in $(find /tmp/jd -name 'ContentLibraryViewModel*onRolePlayItemClick*.java' | head -4); do
+            echo "==== $f"
+            cat "$f"
+          done
+
+      - name: What those handlers call
+        if: steps.fp.outputs.ok == 'true'
+        run: |
+          echo "== files that mention roleplay and a subscription state"
+          grep -rl -i "roleplay" /tmp/jd/sources/com/loora --include='*.java' | while read f; do
+            if grep -qi "SubscriptionState\|isPremium\|paywall" "$f"; then echo "$f"; fi
+          done | head -15
+          echo ""
+          echo "== the content library view model, the part that opens a roleplay"
+          grep -n -A40 "onRolePlayItemClick" /tmp/jd/sources/com/loora/presentation/ui/screens/lessons/contentLibrary/ContentLibraryViewModel*.java 2>/dev/null | head -120
