@@ -255,6 +255,21 @@ def main():
         money = [t for t in texts if MONEY.search(t)]
         if money:
             log("    MONEY-MARKERS: %s" % " | ".join(money))
+        if not texts:
+            # A spinner carries no text at all; wait for the next screen instead of stopping.
+            waited = 0
+            while not texts and waited < 8:
+                time.sleep(5)
+                waited += 1
+                ns = nodes(screen_xml())
+                texts = [label(n) for n in ns if label(n)]
+            log("    (waited %ds for the screen)" % (waited * 5))
+            for t in texts:
+                log("    text: %s" % t)
+            if not texts:
+                log("    STOP: the screen never came back")
+                break
+
         if not ns:
             # A spinner or a transition dumps nothing; give the app time before giving up.
             waited = 0
