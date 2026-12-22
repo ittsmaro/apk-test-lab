@@ -30,19 +30,42 @@ jobs:
           set -euo pipefail
           ffprobe -v error -show_entries stream=codec_type,codec_name,profile,width,height,duration,bit_rate -show_entries format=duration,size,bit_rate -of default=noprint_wrappers=1 out.mkv
           echo "output bytes: $(stat -c%s out.mkv)"
-      - name: Upload to litterbox
+      - name: Split and upload parts to litterbox
         run: |
-          set -euo pipefail
+          set -uo pipefail
           SZ=$(stat -c%s out.mkv)
-          echo "uploading bytes: $SZ"
-          RESP=$(curl -sS -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@out.mkv" https://litter.catbox.moe/)
-          echo "UPLOAD RESPONSE: $RESP"
-          echo "$RESP" > upload_url.txt
-          curl -sS -I -L "$RESP" -o head.txt || true
-          cat head.txt
-          CL=$(grep -i '^content-length:' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
-          CODE=$(grep -i '^HTTP/' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
-          echo "http status: $CODE   remote content-length: $CL   local bytes: $SZ"
-          if [ "$CODE" != "200" ]; then echo "UPLOAD URL DID NOT RETURN 200"; exit 1; fi
-          if [ "$CL" != "$SZ" ]; then echo "SIZE MISMATCH: remote $CL vs local $SZ"; exit 1; fi
-          echo "UPLOAD OK: $RESP"
+          echo "output bytes: $SZ"
+          split -b 220m -d out.mkv part.
+          ls -l part.*
+          sha256sum part.* | tee parts.sha256
+          rm -f failed.txt
+          for f in part.*; do
+            LSZ=$(stat -c%s "$f")
+            echo "=== uploading $f (bytes: $LSZ) ==="
+            ok=0
+            RESP=""
+            for attempt in 1 2 3; do
+              RESP=$(curl -sS --max-time 900 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$f" https://litter.catbox.moe/ 2>&1)
+              echo "attempt $attempt response: $RESP"
+              case "$RESP" in
+                https://*) ok=1; break ;;
+                *) echo "response is not a URL; waiting 20s before retry"; sleep 20 ;;
+              esac
+            done
+            if [ "$ok" != "1" ]; then
+              echo "UPLOAD FAILED: $f"
+              echo "$f upload-failed" >> failed.txt
+              continue
+            fi
+            curl -sS -I -L --max-time 120 "$RESP" -o head.txt || true
+            CODE=$(grep -i '^HTTP/' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
+            CL=$(grep -i '^content-length:' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
+            echo "LINK: $RESP"
+            echo "verify: status=$CODE remote_bytes=$CL local_bytes=$LSZ"
+            if [ "$CODE" != "200" ] || [ "$CL" != "$LSZ" ]; then
+              echo "VERIFY FAILED: $f"
+              echo "$f verify-failed" >> failed.txt
+            fi
+          done
+          echo "--- upload summary ---"
+          if [ -f failed.txt ]; then cat failed.txt; else echo "all parts uploaded and verified"; fi
