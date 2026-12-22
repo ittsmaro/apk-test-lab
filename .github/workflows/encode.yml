@@ -1,6 +1,8 @@
 name: encode
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   encode:
     runs-on: ubuntu-latest
@@ -30,3 +32,21 @@ jobs:
           set -euo pipefail
           ffprobe -v error -show_entries stream=codec_type,codec_name,profile,width,height,duration,bit_rate -show_entries format=duration,size,bit_rate -of default=noprint_wrappers=1 out.mkv
           echo "output bytes: $(stat -c%s out.mkv)"
+          sha256sum out.mkv
+      - name: Create release with asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SZ=$(stat -c%s out.mkv)
+          gh release create siko-hevc-v1 out.mkv --repo "$GITHUB_REPOSITORY" --title "Siko 2025 720p HEVC" --notes "1280x544 HEVC Main, ~600k, audio copied from source. Bytes: $SZ"
+          gh release view siko-hevc-v1 --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[] | "ASSET \(.name) \(.size) \(.url)")'
+          DL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/out.mkv"
+          echo "DOWNLOAD URL: $DL"
+          curl -sS -o /dev/null -w 'effective_url=%{url_effective}\n' -L -r 0-0 "$DL"
+          curl -sS -I -L "$DL" -o head.txt
+          CODE=$(grep -i '^HTTP/' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
+          CL=$(grep -i '^content-length:' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
+          echo "asset check: status=$CODE remote_bytes=$CL local_bytes=$SZ"
+          if [ "$CODE" != "200" ] || [ "$CL" != "$SZ" ]; then echo "ASSET CHECK FAILED"; exit 1; fi
+          echo "RELEASE OK: https://github.com/${GITHUB_REPOSITORY}/releases/tag/siko-hevc-v1"
