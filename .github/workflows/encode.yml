@@ -30,8 +30,19 @@ jobs:
           set -euo pipefail
           ffprobe -v error -show_entries stream=codec_type,codec_name,profile,width,height,duration,bit_rate -show_entries format=duration,size,bit_rate -of default=noprint_wrappers=1 out.mkv
           echo "output bytes: $(stat -c%s out.mkv)"
-      - name: Upload to host (PENDING - host not chosen yet)
-        if: ${{ false }}
+      - name: Upload to litterbox
         run: |
-          echo "Disabled: the owner has not chosen a host yet."
-          echo "No artifact is created and nothing is published from this repo."
+          set -euo pipefail
+          SZ=$(stat -c%s out.mkv)
+          echo "uploading bytes: $SZ"
+          RESP=$(curl -sS -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@out.mkv" https://litter.catbox.moe/)
+          echo "UPLOAD RESPONSE: $RESP"
+          echo "$RESP" > upload_url.txt
+          curl -sS -I -L "$RESP" -o head.txt || true
+          cat head.txt
+          CL=$(grep -i '^content-length:' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
+          CODE=$(grep -i '^HTTP/' head.txt | tail -1 | tr -d '\r' | awk '{print $2}')
+          echo "http status: $CODE   remote content-length: $CL   local bytes: $SZ"
+          if [ "$CODE" != "200" ]; then echo "UPLOAD URL DID NOT RETURN 200"; exit 1; fi
+          if [ "$CL" != "$SZ" ]; then echo "SIZE MISMATCH: remote $CL vs local $SZ"; exit 1; fi
+          echo "UPLOAD OK: $RESP"
